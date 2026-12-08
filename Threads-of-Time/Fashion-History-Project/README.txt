@@ -1,0 +1,1 @@
+31 original reference illustrations and 39 new concept illustrations. New PNGs are 1024 square; most are enlarged crops from a generated contact sheet, not native HD. Some edges may retain background artifacts. Historical and cultural attributions require verification. Original reference: The Culture-ist / Escapade, 2014. Check reuse rights before publishing.
