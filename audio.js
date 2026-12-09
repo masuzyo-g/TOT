@@ -1,24 +1,29 @@
-// Original synthesized ambience; no external assets or network required.
 (() => {
- const button=document.querySelector('#mute'), pause=document.querySelector('#pause');
- const scenes=[...document.querySelectorAll('.scene')];
- let ctx, master, tracks=[], muted=true, paused=false, current=-1;
- const profiles=[ [174,261,0.12,650],[110,165,0.24,950],[65,98,0.45,500],[82,123,0.38,380],[130,196,0.18,1100],[98,147,0.20,1500],[146,220,0.14,800] ];
- function init(){
-  ctx=new (window.AudioContext||window.webkitAudioContext)(); master=ctx.createGain();master.gain.value=0;master.connect(ctx.destination);
-  const length=ctx.sampleRate*8, buffer=ctx.createBuffer(1,length,ctx.sampleRate), data=buffer.getChannelData(0);let v=0;
-  for(let i=0;i<length;i++){v=(v+0.035*(Math.random()*2-1))/1.035;data[i]=v*3;}
-  tracks=profiles.map(([f,g,n,cut],i)=>{
-   const out=ctx.createGain();out.gain.value=0;out.connect(master);
-   const noise=ctx.createBufferSource();noise.buffer=buffer;noise.loop=true;const filter=ctx.createBiquadFilter();filter.type='lowpass';filter.frequency.value=cut;const ng=ctx.createGain();ng.gain.value=n;noise.connect(filter).connect(ng).connect(out);noise.start();
-   [f,g].forEach((freq,j)=>{const osc=ctx.createOscillator(), amp=ctx.createGain();osc.type='sine';osc.frequency.value=freq;amp.gain.value=j?0.035:0.055;osc.connect(amp).connect(out);osc.start();});
-   const pulse=ctx.createOscillator(), depth=ctx.createGain();pulse.frequency.value=[0.18,1.8,5.2,0.12,0.35,2,0.25][i];depth.gain.value=n*0.35;pulse.connect(depth).connect(ng.gain);pulse.start();return out;
-  });
- }
- function fade(param,value,time){const now=ctx.currentTime; if(param.cancelAndHoldAtTime)param.cancelAndHoldAtTime(now);else {param.cancelScheduledValues(now);param.setValueAtTime(param.value,now);}param.linearRampToValueAtTime(value,now+time);}
- function update(){let i=0;scenes.forEach((s,j)=>{if(s.getBoundingClientRect().top<innerHeight*.45)i=j;});if(!ctx||i===current)return;current=i;tracks.forEach((t,j)=>fade(t.gain,j===i?1:0,1.5));}
- function sync(){if(ctx)fade(master.gain,muted||paused?0:0.65,0.35);button.textContent=muted?'Muted · enable sound':'Sound on';button.setAttribute('aria-pressed',String(muted));}
- button.addEventListener('click',async()=>{try{if(!ctx)init();await ctx.resume();muted=!muted;update();sync();}catch(e){button.textContent='Audio unavailable';console.warn(e);}});
- pause.addEventListener('click',()=>{paused=document.documentElement.classList.contains('paused');sync();});
- addEventListener('scroll',update,{passive:true});addEventListener('resize',update);button.textContent='Muted · enable sound';
+ const AC=window.AudioContext||window.webkitAudioContext;
+ if(!AC||location.protocol==='file:'){const s=document.createElement('script');s.src='audio-legacy.js?v=22';document.head.append(s);return;}
+ const button=document.querySelector('#mute'), pause=document.querySelector('#pause'), scenes=[...document.querySelectorAll('.scene')];
+ const names=['intro','prehistoic','native','medieval','modern','world','outro'];
+ let ctx, master, muted=true, active=null, desired=-1, generation=0, timer, retry, firstIntro=true;
+ const cache=new Map(), voices=new Set();
+ const enabled=()=>!muted&&!document.documentElement.classList.contains('paused');
+ const selected=()=>{let i=0;scenes.forEach((s,j)=>{if(s.getBoundingClientRect().top<innerHeight*.45)i=j});return Math.max(0,i-1)};
+ function sync(){button.textContent=muted?'Muted · enable sound':'Sound on';button.setAttribute('aria-pressed',String(muted));}
+ function init(){if(ctx)return;ctx=new AC();master=ctx.createGain();master.gain.value=0;master.connect(ctx.destination);}
+ function load(i){if(!cache.has(i)){const p=fetch('audio/'+names[i]+'.mp3').then(r=>{if(!r.ok)throw Error('Audio HTTP '+r.status);return r.arrayBuffer()}).then(b=>ctx.decodeAudioData(b)).catch(e=>{cache.delete(i);throw e});cache.set(i,p);}return cache.get(i);}
+ function gain(v,target,duration){const now=ctx.currentTime,p=v.gain.gain;if(p.cancelAndHoldAtTime)p.cancelAndHoldAtTime(now);else{const val=p.value;p.cancelScheduledValues(now);p.setValueAtTime(val,now);}p.linearRampToValueAtTime(target,now+duration);}
+ function retire(v){if(v.retiring)return;v.retiring=true;gain(v,0,1.5);v.source.stop(ctx.currentTime+1.55);}
+ async function update(){if(!ctx||!enabled())return;const i=selected();if(active?.i===i){if(desired!==i){++generation;desired=i;}return;}if(desired===i)return;desired=i;const token=++generation;clearTimeout(retry);
+ try{const buffer=await load(i);if(token!==generation||!enabled())return;const source=ctx.createBufferSource(),g=ctx.createGain();source.buffer=buffer;source.loop=true;g.gain.value=0;source.connect(g);g.connect(master);const v={i,source,gain:g,retiring:false};source.onended=()=>{voices.delete(v);source.disconnect();g.disconnect();};source.start();voices.add(v);for(const old of voices)if(old!==v)retire(old);active=v;gain(v,.65,i===0&&firstIntro?8:1.5);if(i===0)firstIntro=false;
+ // Predecode the next chapter without interrupting the current one.
+ if(i+1<names.length)load(i+1).catch(()=>{});
+ }catch(e){if(token!==generation)return;desired=-1;retry=setTimeout(update,1500);console.warn('Soundtrack transition will retry',e);}}
+ function resume(){if(!enabled())return;try{init();master.gain.value=1;ctx.resume().catch(()=>{});update();}catch(e){console.warn('Audio initialization failed',e);}}
+ function suspend(){++generation;desired=-1;clearTimeout(retry);if(ctx){master.gain.value=0;ctx.suspend().catch(()=>{});}}
+ button.addEventListener('click',()=>{muted=!muted;sync();if(enabled())resume();else suspend();});
+ pause.addEventListener('click',()=>{if(enabled())resume();else suspend();});
+ function schedule(){clearTimeout(timer);timer=setTimeout(update,100);}
+ addEventListener('scroll',schedule,{passive:true});addEventListener('resize',schedule);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&enabled())resume();});
+ document.addEventListener('pointerup',()=>{if(enabled()&&ctx?.state!=='running')resume();});
+ sync();
 })();
